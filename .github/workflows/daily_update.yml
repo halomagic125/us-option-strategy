@@ -1,0 +1,41 @@
+name: Daily Update Option Strategies
+
+on:
+  schedule:
+    # UTC 13:30 = 台灣時間（UTC+8）週一至週五晚上 21:30（美股開盤前）
+    - cron: '30 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: '選填：手動指定測試代號（逗號分隔，例如 NVDA,TSLA；留空則自動讀取 Supabase 觀察清單）'
+        required: false
+        default: ''
+
+jobs:
+  update-strategies:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install Python dependencies
+        run: pip install -r scripts/requirements.txt
+
+      - name: Run option strategy updater
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MANUAL_TICKERS: ${{ github.event.inputs.tickers }}
+        run: |
+          if [ -n "$MANUAL_TICKERS" ]; then
+            python scripts/update_options.py --tickers "$MANUAL_TICKERS"
+          else
+            python scripts/update_options.py
+          fi
