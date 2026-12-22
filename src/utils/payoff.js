@@ -1,5 +1,5 @@
 /**
- * 解析策略履約價並計算到期損益（每口合約 100 股，單位：USD）
+ * 解析純賣方選擇權策略（Sell Put / Sell Call）履約價並計算到期損益（每口合約 100 股，單位：USD）
  */
 
 export function extractNumbers(text) {
@@ -10,7 +10,7 @@ export function extractNumbers(text) {
 
 export function buildPayoffData(strategy) {
   const spot = Number(strategy.spot_price);
-  const prem = Number(strategy.premium_est);
+  const prem = Math.abs(Number(strategy.premium_est));
   const name = (strategy.strategy_name || '').trim();
   const strikes = extractNumbers(strategy.strike_price);
 
@@ -18,56 +18,35 @@ export function buildPayoffData(strategy) {
     return null;
   }
 
+  const k = strikes[0];
   let payoffAt = null;
   let breakevens = [];
+  let minPrice = 0;
+  let maxPrice = 0;
 
-  if (name === 'Sell Put' && strikes.length >= 1) {
-    const k = strikes[0];
+  if (name === 'Sell Put') {
+    // 賣方 Sell Put：到期股價 >= 履約價時為平線最大獲利 (+prem*100)，跌破履約價後斜線遞減
     payoffAt = (s) => (prem - Math.max(k - s, 0)) * 100;
-    breakevens = [k - prem];
-  } else if (name === 'Bull Put Spread' && strikes.length >= 2) {
-    const kShort = Math.max(strikes[0], strikes[1]);
-    const kLong = Math.min(strikes[0], strikes[1]);
-    payoffAt = (s) => (prem - Math.max(kShort - s, 0) + Math.max(kLong - s, 0)) * 100;
-    breakevens = [kShort - prem];
-  } else if (name === 'Covered Call' && strikes.length >= 1) {
-    const k = strikes[0];
-    payoffAt = (s) => (s - spot + prem - Math.max(s - k, 0)) * 100;
-    breakevens = [spot - prem];
-  } else if (name === 'Bull Call Spread' && strikes.length >= 2) {
-    const kLong = Math.min(strikes[0], strikes[1]);
-    const kShort = Math.max(strikes[0], strikes[1]);
-    const debit = Math.abs(prem);
-    payoffAt = (s) => (Math.max(s - kLong, 0) - Math.max(s - kShort, 0) - debit) * 100;
-    breakevens = [kLong + debit];
-  } else if (name === 'Bear Call Spread' && strikes.length >= 2) {
-    const kShort = Math.min(strikes[0], strikes[1]);
-    const kLong = Math.max(strikes[0], strikes[1]);
-    payoffAt = (s) => (prem - Math.max(s - kShort, 0) + Math.max(s - kLong, 0)) * 100;
-    breakevens = [kShort + prem];
-  } else if (name === 'Iron Condor' && strikes.length >= 4) {
-    const sorted = [...strikes].sort((a, b) => a - b);
-    const [kLP, kSP, kSC, kLC] = sorted;
-    payoffAt = (s) =>
-      (prem -
-        Math.max(kSP - s, 0) +
-        Math.max(kLP - s, 0) -
-        Math.max(s - kSC, 0) +
-        Math.max(s - kLC, 0)) *
-      100;
-    breakevens = [kSP - prem, kSC + prem];
+    const be = k - prem;
+    breakevens = [be];
+    const leftPad = Math.max(prem * 2.6, k * 0.08);
+    const rightPad = Math.max(spot - k, k * 0.08) + k * 0.05;
+    minPrice = Math.max(0.5, k - leftPad);
+    maxPrice = Math.max(spot, k) + rightPad * 0.6;
+  } else if (name === 'Sell Call' || name === 'Covered Call') {
+    // 賣方 Sell Call（選擇權賣方端）：到期股價 <= 履約價時為平線最大獲利 (+prem*100)，突破履約價後斜線遞減
+    payoffAt = (s) => (prem - Math.max(s - k, 0)) * 100;
+    const be = k + prem;
+    breakevens = [be];
+    const leftPad = Math.max(k - spot, k * 0.08) + k * 0.05;
+    const rightPad = Math.max(prem * 2.6, k * 0.08);
+    minPrice = Math.max(0.5, Math.min(spot, k) - leftPad * 0.6);
+    maxPrice = k + rightPad;
   } else {
     return null;
   }
 
-  const anchors = [spot, ...strikes, ...breakevens].filter((n) => Number.isFinite(n) && n > 0);
-  const rawMin = Math.min(...anchors);
-  const rawMax = Math.max(...anchors);
-  const span = Math.max(rawMax - rawMin, spot * 0.16);
-  const minPrice = Math.max(0.5, rawMin - span * 0.45);
-  const maxPrice = rawMax + span * 0.45;
-
-  const steps = 64;
+  const steps = 72;
   const points = [];
   for (let i = 0; i <= steps; i += 1) {
     const price = minPrice + ((maxPrice - minPrice) * i) / steps;
@@ -81,8 +60,8 @@ export function buildPayoffData(strategy) {
   let minPnl = Math.min(...pnls, 0);
   let maxPnl = Math.max(...pnls, 0);
   const pnlRange = Math.max(maxPnl - minPnl, 100);
-  minPnl -= pnlRange * 0.12;
-  maxPnl += pnlRange * 0.12;
+  minPnl -= pnlRange * 0.14;
+  maxPnl += pnlRange * 0.22;
 
   return {
     points,
@@ -91,6 +70,7 @@ export function buildPayoffData(strategy) {
     minPnl,
     maxPnl,
     spot,
+    strike: k,
     breakevens: breakevens.filter((b) => b >= minPrice && b <= maxPrice),
     payoffAt,
   };

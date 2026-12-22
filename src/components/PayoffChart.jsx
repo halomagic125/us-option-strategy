@@ -14,8 +14,8 @@ export default function PayoffChart({ strategy }) {
   }
 
   const width = 340;
-  const height = 132;
-  const pad = { top: 14, right: 14, bottom: 22, left: 46 };
+  const height = 136;
+  const pad = { top: 16, right: 14, bottom: 24, left: 48 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
@@ -26,18 +26,20 @@ export default function PayoffChart({ strategy }) {
 
   const zeroY = toY(0);
   const spotX = toX(data.spot);
+  const strikeX = toX(data.strike);
 
   const linePath = data.points
     .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${toX(pt.price).toFixed(1)} ${toY(pt.pnl).toFixed(1)}`)
     .join(' ');
 
-  // 獲利區與虧損區填色路徑（透過 clipPath 分離零軸上下）
   const areaPath = `${linePath} L ${toX(data.maxPrice).toFixed(1)} ${zeroY.toFixed(
     1
   )} L ${toX(data.minPrice).toFixed(1)} ${zeroY.toFixed(1)} Z`;
 
   const clipId = `payoff-${strategy.ticker}-${strategy.strategy_name}`.replace(/[^a-zA-Z0-9_-]/g, '');
   const hovered = hoverIdx !== null ? data.points[hoverIdx] : null;
+  const isSellCall =
+    strategy.strategy_name === 'Sell Call' || strategy.strategy_name === 'Covered Call';
 
   const handleMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -50,7 +52,9 @@ export default function PayoffChart({ strategy }) {
   return (
     <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3">
       <div className="mb-1.5 flex items-center justify-between text-[11px]">
-        <span className="font-medium text-slate-400">到期損益模擬圖（每口 100 股）</span>
+        <span className="font-medium text-slate-400">
+          賣方到期損益圖{isSellCall ? '（選擇權端）' : '（每口 100 股）'}
+        </span>
         {hovered ? (
           <span className="font-mono tabular-nums text-slate-200">
             到期價 ${hovered.price.toFixed(1)} →{' '}
@@ -69,7 +73,7 @@ export default function PayoffChart({ strategy }) {
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
         role="img"
-        aria-label={`${strategy.ticker} ${strategy.strategy_name} 到期損益圖`}
+        aria-label={`${strategy.ticker} ${strategy.strategy_name} 賣方到期損益圖`}
       >
         <defs>
           <clipPath id={`${clipId}-profit`}>
@@ -97,18 +101,37 @@ export default function PayoffChart({ strategy }) {
         />
 
         {/* 獲利與虧損面積 */}
-        <path d={areaPath} fill="rgba(16, 185, 129, 0.22)" clipPath={`url(#${clipId}-profit)`} />
+        <path d={areaPath} fill="rgba(16, 185, 129, 0.24)" clipPath={`url(#${clipId}-profit)`} />
         <path d={areaPath} fill="rgba(244, 63, 94, 0.20)" clipPath={`url(#${clipId}-loss)`} />
 
-        {/* 損益曲線 */}
+        {/* 賣方損益折線 */}
         <path
           d={linePath}
           fill="none"
-          stroke="#38bdf8"
-          strokeWidth="2"
+          stroke="#10b981"
+          strokeWidth="2.1"
           strokeLinejoin="round"
           strokeLinecap="round"
         />
+
+        {/* 履約價垂直線 */}
+        <line
+          x1={strikeX}
+          y1={pad.top}
+          x2={strikeX}
+          y2={height - pad.bottom}
+          stroke="#38bdf8"
+          strokeWidth="1.1"
+          strokeDasharray="2 3"
+        />
+        <text
+          x={Math.min(width - pad.right - 22, Math.max(pad.left + 22, strikeX))}
+          y={height - 5}
+          textAnchor="middle"
+          className="fill-sky-400 font-mono text-[9px]"
+        >
+          履約 ${data.strike}
+        </text>
 
         {/* 現價垂直線 */}
         <line
@@ -122,7 +145,7 @@ export default function PayoffChart({ strategy }) {
         />
         <text
           x={Math.min(width - pad.right - 14, Math.max(pad.left + 14, spotX))}
-          y={pad.top - 3}
+          y={pad.top - 4}
           textAnchor="middle"
           className="fill-amber-400 font-mono text-[9px]"
         >
@@ -135,7 +158,7 @@ export default function PayoffChart({ strategy }) {
             key={idx}
             cx={toX(be)}
             cy={zeroY}
-            r="3"
+            r="3.2"
             fill="#020617"
             stroke="#e2e8f0"
             strokeWidth="1.5"

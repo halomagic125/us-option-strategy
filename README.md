@@ -6,7 +6,7 @@
 
 - **個人化帳號與觀察清單（Supabase Auth + RLS）**：支援 Email 註冊／登入／登出，每位使用者僅能管理自己的美股觀察清單與備註。
 - **每日盤前自動策略更新（GitHub Actions + Python）**：每週一至週五台灣時間 21:30 自動彙整所有使用者追蹤的標的（清單為空時預設追蹤 `NVDA`、`TSLA`、`AAPL`、`QQQ`），透過 `yfinance` 計算均線（MA20 / MA60）、20 日歷史波動率（HV20）與 30～45 天到期選擇權鏈，產生最新策略並寫入 Supabase。
-- **六大主流選擇權策略模型**：依趨勢與 `IV / HV` 波動率環境推薦 `Sell Put`、`Bull Put Spread`、`Covered Call`、`Bull Call Spread`、`Bear Call Spread`、`Iron Condor`，並附盤後 `bid/ask` 為 0 時改採 `lastPrice` 的防呆估算。
+- **純賣方收租策略模型（Sell Put / Sell Call）**：依 MA20 乖離率分流推薦 `Sell Put（現金擔保賣權）` 與 `Sell Call（備兌賣權）`，優先挑選 30～45 天到期、現價 5%～10% 價外履約價，並附盤後 `bid/ask` 為 0 時改採 `lastPrice` 的防呆估算與低波動率提醒。
 - **深色金融視覺與到期損益圖**：每張個股卡片顯示現價、漲跌幅、波動率狀態燈號、履約價、權利金、最大獲利／最大風險、損益兩平點、操作理由與 SVG 簡易到期損益曲線。
 
 ---

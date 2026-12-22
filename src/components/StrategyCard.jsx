@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Calendar,
@@ -31,15 +32,11 @@ function getIvBadgeStyle(ivStatus) {
   };
 }
 
-function getActionBadgeStyle(actionType) {
-  if (!actionType) return 'border-slate-700 bg-slate-800/80 text-slate-300';
-  if (actionType.includes('偏多') || actionType.includes('持股')) {
-    return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300';
+function getStrategyBadgeStyle(isSellCall) {
+  if (isSellCall) {
+    return 'border-amber-500/30 bg-amber-500/15 text-amber-300';
   }
-  if (actionType.includes('偏空')) {
-    return 'border-rose-500/30 bg-rose-500/15 text-rose-300';
-  }
-  return 'border-violet-500/30 bg-violet-500/15 text-violet-300';
+  return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300';
 }
 
 export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
@@ -92,12 +89,14 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
 
   const changePct = Number(strategy.change_pct ?? 0);
   const isUp = changePct >= 0;
-  const premiumEst = Number(strategy.premium_est ?? 0);
-  const isCredit = premiumEst >= 0;
+  const creditEst = Math.abs(Number(strategy.premium_est ?? 0));
   const ivStyle = getIvBadgeStyle(strategy.iv_status);
+  const isSellCall =
+    strategy.strategy_name === 'Sell Call' || strategy.strategy_name === 'Covered Call';
+  const displayStrategyName = isSellCall ? 'Sell Call' : 'Sell Put';
 
   return (
-    <article className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/25 backdrop-blur transition hover:border-sky-500/40">
+    <article className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/25 backdrop-blur transition hover:border-emerald-500/40">
       <div>
         {/* 卡片頂部：代號、現價與漲跌幅 */}
         <div className="flex items-start justify-between gap-3">
@@ -153,18 +152,16 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
         {/* 推薦策略標頭 */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/70 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-sky-400" />
+            <Sparkles className="h-4 w-4 text-emerald-400" />
             <span className="text-xs text-slate-400">推薦策略</span>
-            <span className="font-mono text-sm font-bold text-sky-300">
-              {strategy.strategy_name}
-            </span>
+            <span className="font-mono text-sm font-bold text-white">{displayStrategyName}</span>
           </div>
           <span
-            className={`rounded-md border px-2 py-0.5 text-xs font-medium ${getActionBadgeStyle(
-              strategy.action_type
+            className={`rounded-md border px-2 py-0.5 text-xs font-medium ${getStrategyBadgeStyle(
+              isSellCall
             )}`}
           >
-            {strategy.action_type || '策略模擬'}
+            {strategy.action_type || (isSellCall ? '賣方收租 - 備兌賣權' : '賣方收租 - 現金擔保賣權')}
           </span>
         </div>
 
@@ -183,24 +180,19 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-2.5">
-            <div className="text-slate-400">預估權利金</div>
-            <div
-              className={`mt-1 font-mono text-sm font-semibold tabular-nums ${
-                isCredit ? 'text-emerald-400' : 'text-amber-300'
-              }`}
-            >
-              {isCredit ? '淨收 ' : '淨付 '}
-              {formatCurrency(Math.abs(premiumEst), 2)}
-              <span className="text-[11px] font-normal text-slate-400"> /股</span>
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5">
+            <div className="font-medium text-emerald-300/90">實收權利金（Credit）</div>
+            <div className="mt-1 font-mono text-sm font-bold tabular-nums text-emerald-400">
+              +{formatCurrency(creditEst, 2)}
+              <span className="text-[11px] font-normal text-emerald-300/80"> /股</span>
             </div>
-            <div className="font-mono text-[10px] text-slate-500">
-              單口約 {formatCurrency(Math.abs(premiumEst) * 100, 0)}
+            <div className="font-mono text-[10px] text-emerald-300/70">
+              單口實收 {formatCurrency(creditEst * 100, 0)}
             </div>
           </div>
 
           <div className="col-span-2 rounded-xl border border-slate-800/80 bg-slate-950/50 p-2.5">
-            <div className="text-slate-400">建議履約價</div>
+            <div className="text-slate-400">建議履約價（5% ~ 10% 價外）</div>
             <div className="mt-1 font-mono text-sm font-semibold text-white">
               {strategy.strike_price || '—'}
             </div>
@@ -209,34 +201,56 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
           <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-2.5">
             <div className="text-slate-400">最大獲利（每口）</div>
             <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-emerald-400">
-              {strategy.max_profit != null ? formatCurrency(strategy.max_profit, 0) : '隨股價上漲'}
+              +{formatCurrency(strategy.max_profit ?? creditEst * 100, 0)}
             </div>
+            <div className="text-[10px] text-slate-500">實收權利金 × 100</div>
           </div>
 
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-2.5">
-            <div className="text-slate-400">最大風險（每口）</div>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-rose-400">
-              {strategy.max_risk != null ? formatCurrency(strategy.max_risk, 0) : '—'}
+          {isSellCall ? (
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-2.5">
+              <div className="text-amber-300/90">持股要求／指派說明</div>
+              <div className="mt-1 text-xs font-medium leading-snug text-amber-200">
+                需持有 100 股現股（漲破履約價即以該價賣出）
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-2.5">
+              <div className="text-slate-400">接股保證金／最大風險</div>
+              <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-rose-400">
+                {strategy.max_risk != null ? formatCurrency(strategy.max_risk, 0) : '—'}
+              </div>
+              <div className="text-[10px] text-slate-500">單口接股所需現金</div>
+            </div>
+          )}
 
-          <div className="col-span-2 flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2">
-            <span className="text-slate-400">損益兩平點（Breakeven）</span>
+          <div className="col-span-2 flex flex-wrap items-center justify-between gap-1 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2">
+            <div>
+              <span className="text-slate-400">損益兩平點（Breakeven）</span>
+              {!isSellCall && (
+                <span className="ml-1.5 text-[10px] text-slate-500">跌破此價才開始虧損</span>
+              )}
+            </div>
             <span className="font-mono text-sm font-semibold tabular-nums text-slate-100">
               {strategy.breakeven || '—'}
             </span>
           </div>
         </div>
 
-        {/* 簡易到期損益圖 */}
+        {/* 賣方到期損益圖 */}
         <div className="mt-3.5">
           <PayoffChart strategy={strategy} />
         </div>
       </div>
 
       {/* 操作理由與風險提示 */}
-      <div className="mt-3.5 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs leading-relaxed text-slate-300">
-        <div className="mb-1 flex items-center gap-1.5 font-medium text-slate-200">
+      <div className="mt-3.5 space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs leading-relaxed text-slate-300">
+        {isSellCall && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span>需搭配 100 股現股（Covered Call），避免誤作無擔保賣權</span>
+          </div>
+        )}
+        <div className="flex items-center gap-1.5 font-medium text-slate-200">
           <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
           操作理由與風險提示
         </div>
