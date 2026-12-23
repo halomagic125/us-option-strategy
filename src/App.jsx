@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Filter, Layers } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase.js';
 import AuthView from './components/AuthView.jsx';
@@ -6,9 +6,19 @@ import Header from './components/Header.jsx';
 import WatchlistManager from './components/WatchlistManager.jsx';
 import StrategyCard from './components/StrategyCard.jsx';
 
+const GITHUB_WORKFLOW_URL =
+  'https://github.com/halomagic125/us-option-strategy/actions/workflows/daily_update.yml';
+
+function isRecoveryUrl() {
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  return hash.includes('type=recovery') || search.includes('type=recovery');
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(() => isRecoveryUrl());
   const [isPreviewMode, setIsPreviewMode] = useState(false);
 
   const [watchlist, setWatchlist] = useState([]);
@@ -17,8 +27,18 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [strategyFilter, setStrategyFilter] = useState('ALL');
+  const [fetchingTickers, setFetchingTickers] = useState(() => new Set());
 
-  // 監聽 Supabase 登入狀態
+  const pollTimersRef = useRef([]);
+
+  const clearAllPolls = useCallback(() => {
+    pollTimersRef.current.forEach((id) => clearInterval(id));
+    pollTimersRef.current = [];
+  }, []);
+
+  useEffect(() => () => clearAllPolls(), [clearAllPolls]);
+
+  // 監聽 Supabase 登入與密碼重設事件
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setAuthLoading(false);
@@ -32,8 +52,11 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession ?? null);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+      }
     });
 
     return () => subscription.unsubscribe();
@@ -94,13 +117,13 @@ export default function App() {
   useEffect(() => {
     if (isPreviewMode) {
       loadPreviewData();
-    } else if (session?.user) {
+    } else if (session?.user && !isRecoveryMode) {
       loadSupabaseData();
     } else {
       setWatchlist([]);
       setStrategies([]);
     }
-  }, [isPreviewMode, session, loadPreviewData, loadSupabaseData]);
+  }, [isPreviewMode, session, isRecoveryMode, loadPreviewData, loadSupabaseData]);
 
   const strategyMap = useMemo(() => {
     const map = {};
@@ -118,6 +141,161 @@ export default function App() {
       .sort();
     return timestamps.length > 0 ? timestamps[timestamps.length - 1] : null;
   }, [strategies]);
+
+  const setFetchingState = useCallback((keys, active) => {
+    setFetchingTickers((prev) => {
+      const next = new Set(prev);
+      keys.forEach((k) => {
+        if (active) next.add(k);
+        else next.delete(k);
+      });
+      return next;
+    });
+  }, []);
+
+  // 立即抓取指定個股（或批次）最新選擇權建議（透過 Supabase Edge Function 觸發 GitHub Actions）
+  const handleFetchNow = useCallback(
+    async (tickersCsv, trackingKey) => {
+      const targetList = tickersCsv
+        .split(',')
+        .map((t) => t.trim().toUpperCase())
+        .filter(Boolean);
+      const stateKeys = trackingKey ? [trackingKey, ...targetList] : targetList;
+
+      if (isPreviewMode) {
+        setFeedback({
+          type: 'info',
+          message: '本機預覽模式無法觸發雲端即時抓取，請連線 Supabase 並登入後使用。',
+        });
+        return;
+      }
+
+      if (!supabase || !session?.user) {
+        setFeedback({ type: 'error', message: '請先登入帳號再觸發即時抓取。' });
+        return;
+      }
+
+      const prevUpdatedMap = {};
+      targetList.forEach((t) => {
+        prevUpdatedMap[t] = strategyMap[t]?.updated_at || null;
+      });
+
+      setFetchingState(stateKeys, true);
+      setFeedback({
+        type: 'info',
+        message: `⚡ 正在送出 ${targetList.join('、')} 的即時抓取請求...`,
+      });
+
+      try {
+        const { data, error } = await supabase.functions.invoke('trigger-update', {
+          body: { tickers: targetList.join(',') },
+        });
+
+        if (error) {
+          let detailMsg = error.message || '';
+          try {
+            if (error.context) {
+              const errJson = await error.context.json();
+              if (errJson?.error) detailMsg = errJson.error;
+            }
+          } catch {
+            // 忽略 JSON 解析失敗
+          }
+
+          const isNotDeployed =
+            detailMsg.includes('Failed to send a request') ||
+            detailMsg.includes('404') ||
+            detailMsg.includes('NOT_FOUND');
+
+          setFetchingState(stateKeys, false);
+          setFeedback({
+            type: 'error',
+            message: isNotDeployed
+              ? '尚未在 Supabase 部署「trigger-update」Edge Function（或尚未設定 GITHUB_PAT Secret），請參考 README 完成設定，或直接前往 GitHub Actions 手動執行。'
+              : `即時抓取失敗：${detailMsg}`,
+            fallbackUrl: GITHUB_WORKFLOW_URL,
+          });
+          return;
+        }
+
+        if (data?.error) {
+          setFetchingState(stateKeys, false);
+          setFeedback({
+            type: 'error',
+            message: data.error,
+            fallbackUrl: GITHUB_WORKFLOW_URL,
+          });
+          return;
+        }
+
+        setFeedback({
+          type: 'info',
+          message: `⚡ 已觸發 ${targetList.join('、')} 即時分析！背景正在抓取最新選擇權鏈（約需 30～60 秒），完成後將自動更新卡片。`,
+        });
+
+        // 自動輪詢 Supabase option_strategies（每 5 秒檢查一次，最長 100 秒）
+        let attempts = 0;
+        const maxAttempts = 20;
+        const timerId = setInterval(async () => {
+          attempts += 1;
+          try {
+            const { data: latestRows, error: queryErr } = await supabase
+              .from('option_strategies')
+              .select('*');
+
+            if (!queryErr && Array.isArray(latestRows)) {
+              const latestMap = {};
+              latestRows.forEach((row) => {
+                if (row?.ticker) latestMap[row.ticker.toUpperCase()] = row;
+              });
+
+              const allUpdated =
+                targetList.length > 0 &&
+                targetList.every((t) => {
+                  const row = latestMap[t];
+                  return row && row.updated_at && row.updated_at !== prevUpdatedMap[t];
+                });
+
+              if (allUpdated) {
+                setStrategies(latestRows);
+                clearInterval(timerId);
+                pollTimersRef.current = pollTimersRef.current.filter((id) => id !== timerId);
+                setFetchingState(stateKeys, false);
+                setFeedback({
+                  type: 'success',
+                  message: `✅ ${targetList.join('、')} 的最新賣方選擇權建議已即時更新完成！`,
+                });
+                return;
+              }
+            }
+          } catch {
+            // 單次輪詢失敗忽略，等待下一次
+          }
+
+          if (attempts >= maxAttempts) {
+            clearInterval(timerId);
+            pollTimersRef.current = pollTimersRef.current.filter((id) => id !== timerId);
+            setFetchingState(stateKeys, false);
+            setFeedback({
+              type: 'info',
+              message: `背景任務可能仍在執行中（或部分標的無可用選擇權鏈），請稍候點擊右上角「重新整理」查看結果。`,
+              fallbackUrl: GITHUB_WORKFLOW_URL,
+            });
+          }
+        }, 5000);
+
+        pollTimersRef.current.push(timerId);
+      } catch (err) {
+        setFetchingState(stateKeys, false);
+        setFeedback({
+          type: 'error',
+          message: `觸發即時抓取失敗：${err?.message || '請稍後再試'}`,
+          fallbackUrl: GITHUB_WORKFLOW_URL,
+        });
+      }
+    },
+    [isPreviewMode, session, strategyMap, setFetchingState]
+  );
 
   // 新增觀察個股
   const handleAddTicker = async (ticker, notes) => {
@@ -146,6 +324,7 @@ export default function App() {
         message: hasStrat
           ? `已將 ${ticker} 加入觀察清單（本機預覽模式）。`
           : `${ticker} 已加入觀察，將於下一個美股收盤日（週一至週五）自動更新策略。`,
+        actionTicker: hasStrat ? undefined : ticker,
       });
       return true;
     }
@@ -178,7 +357,8 @@ export default function App() {
         type: hasStrat ? 'success' : 'info',
         message: hasStrat
           ? `已將 ${ticker} 加入您的觀察清單並載入最新策略！`
-          : `${ticker} 已加入觀察，將於下一個美股收盤日（週一至週五）自動更新策略。`,
+          : `${ticker} 已加入觀察！您可點擊右側按鈕立即抓取現在的 Option 建議，或等待下個交易日自動更新。`,
+        actionTicker: hasStrat ? undefined : ticker,
       });
       return true;
     } catch (err) {
@@ -211,6 +391,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    clearAllPolls();
+    setFetchingTickers(new Set());
     setFeedback(null);
     if (isPreviewMode) {
       setIsPreviewMode(false);
@@ -218,6 +400,14 @@ export default function App() {
     }
     if (supabase) {
       await supabase.auth.signOut();
+    }
+  };
+
+  const handleRecoveryComplete = () => {
+    setIsRecoveryMode(false);
+    // 清除網址列上的 recovery token hash
+    if (window.history?.replaceState) {
+      window.history.replaceState(null, '', window.location.pathname);
     }
   };
 
@@ -248,6 +438,16 @@ export default function App() {
     );
   }
 
+  if (isRecoveryMode) {
+    return (
+      <AuthView
+        onEnterPreview={() => setIsPreviewMode(true)}
+        isRecoveryMode
+        onRecoveryComplete={handleRecoveryComplete}
+      />
+    );
+  }
+
   if (!session && !isPreviewMode) {
     return <AuthView onEnterPreview={() => setIsPreviewMode(true)} />;
   }
@@ -270,6 +470,8 @@ export default function App() {
           strategyMap={strategyMap}
           onAdd={handleAddTicker}
           onRemove={handleRemoveTicker}
+          onFetchNow={handleFetchNow}
+          fetchingTickers={fetchingTickers}
           isSubmitting={submitting}
           feedback={feedback}
         />
@@ -355,6 +557,10 @@ export default function App() {
                   watchlistItem={item}
                   strategy={strategyMap[item.ticker]}
                   onRemove={handleRemoveTicker}
+                  onFetchNow={handleFetchNow}
+                  isFetching={
+                    fetchingTickers.has(item.ticker) || fetchingTickers.has('__BATCH__')
+                  }
                 />
               ))}
             </div>

@@ -6,9 +6,11 @@ import {
   Calendar,
   Clock,
   Info,
+  Loader2,
   ShieldAlert,
   Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import PayoffChart from './PayoffChart.jsx';
 import { formatCurrency } from '../utils/payoff.js';
@@ -39,7 +41,13 @@ function getStrategyBadgeStyle(isSellCall) {
   return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300';
 }
 
-export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
+export default function StrategyCard({
+  watchlistItem,
+  strategy,
+  onRemove,
+  onFetchNow,
+  isFetching = false,
+}) {
   const ticker = watchlistItem.ticker;
   const notes = watchlistItem.notes;
 
@@ -53,8 +61,12 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
               <div className="flex items-center gap-2.5">
                 <h3 className="font-mono text-2xl font-bold tracking-tight text-white">{ticker}</h3>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs text-slate-300">
-                  <Clock className="h-3.5 w-3.5 text-sky-400" />
-                  等待排程計算
+                  {isFetching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  ) : (
+                    <Clock className="h-3.5 w-3.5 text-sky-400" />
+                  )}
+                  {isFetching ? '背景即時計算中' : '等待排程計算'}
                 </span>
               </div>
               {notes && <p className="mt-1 text-xs text-slate-400">備註：{notes}</p>}
@@ -75,13 +87,38 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
           <div className="mt-5 rounded-xl border border-sky-500/20 bg-sky-500/5 p-4 text-sm leading-relaxed text-sky-200/90">
             <div className="flex items-start gap-2.5">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-              <p>已加入觀察，將於下一個美股收盤日（週一至週五）自動更新策略。</p>
+              <p>
+                {isFetching
+                  ? `已送出 ${ticker} 的即時分析任務，正在抓取最新選擇權鏈（約需 30～60 秒），完成後將自動顯示策略卡片。`
+                  : '已加入觀察，將於下一個美股收盤日（週一至週五）自動更新策略，或點擊下方按鈕立即抓取。'}
+              </p>
             </div>
           </div>
+
+          {onFetchNow && (
+            <button
+              type="button"
+              disabled={isFetching}
+              onClick={() => onFetchNow(ticker, ticker)}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isFetching ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  正在抓取 {ticker} 最新選擇權建議...
+                </>
+              ) : (
+                <>
+                  <Zap className="h-4 w-4" />
+                  立即抓取現在的 Option 建議
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         <p className="mt-4 text-xs text-slate-500">
-          排程時間：每週一至週五台灣時間 21:30 自動抓取最新選擇權鏈
+          自動排程：每週一至週五台灣時間 21:30 更新最新選擇權鏈
         </p>
       </article>
     );
@@ -116,8 +153,8 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
             {notes && <p className="mt-1 text-xs text-slate-400">備註：{notes}</p>}
           </div>
 
-          <div className="flex items-start gap-2">
-            <div className="text-right">
+          <div className="flex items-start gap-1.5">
+            <div className="mr-1 text-right">
               <div className="font-mono text-xl font-semibold tabular-nums text-white">
                 {formatCurrency(strategy.spot_price, 2)}
               </div>
@@ -135,6 +172,22 @@ export default function StrategyCard({ watchlistItem, strategy, onRemove }) {
                 {changePct.toFixed(2)}%
               </div>
             </div>
+
+            {onFetchNow && (
+              <button
+                type="button"
+                disabled={isFetching}
+                onClick={() => onFetchNow(ticker, ticker)}
+                title={`立即重新抓取 ${ticker} 最新 Option 建議`}
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-emerald-500/15 hover:text-emerald-400 disabled:opacity-50"
+              >
+                {isFetching ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                ) : (
+                  <Zap className="h-4 w-4" />
+                )}
+              </button>
+            )}
 
             {onRemove && (
               <button

@@ -17,9 +17,22 @@
 1. 至 [Supabase](https://supabase.com/) 建立新專案。
 2. 開啟左側 **SQL Editor**，貼上並執行 [`supabase/schema.sql`](supabase/schema.sql)，建立 `user_watchlist` 與 `option_strategies` 資料表及 RLS 安全規則。
 3. 前往 **Authentication → Providers → Email** 確認 Email 登入已啟用（若希望註冊後立即免驗證信登入，可暫時關閉 Confirm email）。
-4. 前往 **Project Settings → API** 取得 `Project URL`、`anon public` key 與 `service_role` key。
+4. **啟用忘記密碼重設信跳轉**：前往 **Authentication → URL Configuration**，將您的網站網址（例如 `https://halomagic125.github.io/us-option-strategy/`）加入 **Site URL** 與 **Redirect URLs**（建議一併加入 `https://halomagic125.github.io/us-option-strategy/**`）。
+5. 前往 **Project Settings → API** 取得 `Project URL`、`anon public` key 與 `service_role` key。
 
-### 2. 設定 GitHub Secrets 與 Pages
+### 2. 啟用「一鍵立即抓取 Option 建議」（Supabase Edge Function）
+為避免在前端暴露 GitHub Token，前端的「立即抓取」按鈕透過 Supabase Edge Function 安全觸發 GitHub Actions：
+1. 至 GitHub **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 建立新 Token：
+   - Repository access：只勾選 `us-option-strategy`
+   - Repository permissions：**Actions → Read and write**
+2. 至 Supabase Dashboard → **Edge Functions** → **Deploy a new function → Via Editor**：
+   - Function 名稱輸入 **`trigger-update`**
+   - 貼上 [`supabase/functions/trigger-update/index.ts`](supabase/functions/trigger-update/index.ts) 內容並部署。
+3. 至 Supabase Dashboard → **Edge Functions → Secrets** 新增 Secret：
+   - Name：`GITHUB_PAT`
+   - Value：步驟 1 產生的 Fine-grained Token。
+
+### 3. 設定 GitHub Secrets 與 Pages
 1. 至 GitHub Repository **Settings → Secrets and variables → Actions → Repository secrets** 新增以下 4 個 Secrets：
    - `VITE_SUPABASE_URL`：Supabase Project URL
    - `VITE_SUPABASE_ANON_KEY`：Supabase `anon public` key

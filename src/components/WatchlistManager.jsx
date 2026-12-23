@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookmarkPlus, Plus, Sparkles, X } from 'lucide-react';
+import { BookmarkPlus, ExternalLink, Loader2, Plus, Sparkles, X, Zap } from 'lucide-react';
 
 const SUGGESTED_TICKERS = ['NVDA', 'TSLA', 'AAPL', 'QQQ', 'MSFT', 'AMD'];
 
@@ -8,6 +8,8 @@ export default function WatchlistManager({
   strategyMap,
   onAdd,
   onRemove,
+  onFetchNow,
+  fetchingTickers,
   isSubmitting,
   feedback,
 }) {
@@ -26,8 +28,17 @@ export default function WatchlistManager({
   };
 
   const trackedSet = new Set(watchlist.map((item) => item.ticker));
-  const readyCount = watchlist.filter((item) => Boolean(strategyMap[item.ticker])).length;
-  const pendingCount = watchlist.length - readyCount;
+  const pendingTickers = watchlist
+    .filter((item) => !strategyMap[item.ticker])
+    .map((item) => item.ticker);
+  const readyCount = watchlist.length - pendingTickers.length;
+  const isFetchingBatch = fetchingTickers.has('__BATCH__');
+
+  const handleBatchFetch = () => {
+    if (!onFetchNow || watchlist.length === 0) return;
+    const targets = pendingTickers.length > 0 ? pendingTickers : watchlist.map((w) => w.ticker);
+    onFetchNow(targets.join(','), '__BATCH__');
+  };
 
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg shadow-black/20 backdrop-blur">
@@ -39,22 +50,41 @@ export default function WatchlistManager({
           <div>
             <h2 className="text-base font-semibold text-white">我的觀察個股管理</h2>
             <p className="text-xs text-slate-400">
-              新增您想追蹤的美股代號，系統將於每個交易日美股開盤前自動計算選擇權策略
+              新增美股代號後可點擊「立即抓取」，或等待每個交易日美股開盤前自動計算
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-slate-300">
             觀察中 <strong className="font-mono text-white">{watchlist.length}</strong> 檔
           </span>
           <span className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-emerald-300">
             已有策略 <strong className="font-mono">{readyCount}</strong>
           </span>
-          {pendingCount > 0 && (
+          {pendingTickers.length > 0 && (
             <span className="rounded-lg border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-sky-300">
-              待更新 <strong className="font-mono">{pendingCount}</strong>
+              待更新 <strong className="font-mono">{pendingTickers.length}</strong>
             </span>
+          )}
+          {watchlist.length > 0 && onFetchNow && (
+            <button
+              type="button"
+              onClick={handleBatchFetch}
+              disabled={isFetchingBatch}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isFetchingBatch ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Zap className="h-3.5 w-3.5" />
+              )}
+              {isFetchingBatch
+                ? '抓取中...'
+                : pendingTickers.length > 0
+                  ? `立即抓取待更新 (${pendingTickers.length})`
+                  : '立即更新全部策略'}
+            </button>
           )}
         </div>
       </div>
@@ -91,7 +121,7 @@ export default function WatchlistManager({
       {/* 操作回饋訊息 */}
       {feedback && (
         <div
-          className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+          className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
             feedback.type === 'error'
               ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
               : feedback.type === 'info'
@@ -99,7 +129,35 @@ export default function WatchlistManager({
                 : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
           }`}
         >
-          {feedback.message}
+          <span>{feedback.message}</span>
+          <div className="flex items-center gap-2">
+            {feedback.actionTicker && onFetchNow && (
+              <button
+                type="button"
+                disabled={fetchingTickers.has(feedback.actionTicker)}
+                onClick={() => onFetchNow(feedback.actionTicker, feedback.actionTicker)}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+              >
+                {fetchingTickers.has(feedback.actionTicker) ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Zap className="h-3 w-3" />
+                )}
+                立即抓取 {feedback.actionTicker} 建議
+              </button>
+            )}
+            {feedback.fallbackUrl && (
+              <a
+                href={feedback.fallbackUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-900/90 px-2.5 py-1 font-medium text-slate-200 transition hover:border-sky-400 hover:text-sky-300"
+              >
+                前往 GitHub Actions 手動觸發
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
         </div>
       )}
 
@@ -109,6 +167,7 @@ export default function WatchlistManager({
           <div className="flex flex-wrap gap-2">
             {watchlist.map((item) => {
               const hasStrategy = Boolean(strategyMap[item.ticker]);
+              const isFetching = fetchingTickers.has(item.ticker);
               return (
                 <span
                   key={item.id || item.ticker}
@@ -116,9 +175,15 @@ export default function WatchlistManager({
                 >
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      hasStrategy ? 'bg-emerald-400' : 'bg-sky-400'
+                      isFetching
+                        ? 'animate-ping bg-amber-400'
+                        : hasStrategy
+                          ? 'bg-emerald-400'
+                          : 'bg-sky-400'
                     }`}
-                    title={hasStrategy ? '已有今日策略' : '等待下次排程更新'}
+                    title={
+                      isFetching ? '即時抓取中' : hasStrategy ? '已有今日策略' : '等待下次排程更新'
+                    }
                   />
                   <span className="font-mono font-semibold text-white">{item.ticker}</span>
                   {item.notes && (
